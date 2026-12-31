@@ -4,17 +4,27 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Gatekeeper Admin</title>
-  <script src="https://telegram.org"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       background: var(--tg-theme-bg-color, #ffffff);
       color: var(--tg-theme-text-color, #111111);
-      margin: 0; padding: 14px;
+      margin: 0;
+      padding: 14px;
     }
-    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
     .tab {
-      flex: 1; padding: 10px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;
+      flex: 1;
+      padding: 10px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
       background: var(--tg-theme-secondary-bg-color, #f0f0f0);
       color: var(--tg-theme-text-color, #111);
     }
@@ -23,40 +33,65 @@
       color: var(--tg-theme-button-text-color, #fff);
     }
     select, input {
-      width: 100%; box-sizing: border-box; padding: 10px; margin-bottom: 10px;
-      border-radius: 8px; border: 1px solid #ccc; font-size: 14px;
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      font-size: 14px;
       background: var(--tg-theme-secondary-bg-color, #f9f9f9);
       color: var(--tg-theme-text-color, #111);
     }
     .card {
       background: var(--tg-theme-secondary-bg-color, #f4f4f5);
-      padding: 12px; border-radius: 10px; margin-bottom: 10px;
+      padding: 12px;
+      border-radius: 10px;
+      margin-bottom: 10px;
     }
     .badge {
-      display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
     }
     .badge.CAPTCHA { background: #fef08a; color: #854d0e; }
     .badge.INTRO { background: #bae6fd; color: #075985; }
     .badge.VERIFIED { background: #bbf7d0; color: #166534; }
     .badge.SPAM { background: #fecaca; color: #991b1b; }
-    .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+    .actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
     button.btn {
-      padding: 6px 10px; border: none; border-radius: 6px; font-size: 13px; cursor: pointer;
+      padding: 6px 10px;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
       background: var(--tg-theme-button-color, #2481cc);
       color: var(--tg-theme-button-text-color, #fff);
     }
     button.btn.danger { background: #dc2626; }
     button.btn.secondary { background: #6b7280; }
     .hidden { display: none; }
-    .intro-box { font-style: italic; margin-top: 6px; font-size: 13px; opacity: 0.9; }
+    .intro-box {
+      font-style: italic;
+      margin-top: 6px;
+      font-size: 13px;
+      opacity: 0.9;
+    }
   </style>
 </head>
 <body>
 
   <div class="tabs">
-    <button class="tab active" onclick="switchTab('members')">Участники</button>
-    <button class="tab" onclick="switchTab('settings')">Настройки чата</button>
-    <button id="devTabBtn" class="tab hidden" onclick="switchTab('dev')">🛠 Global Dev</button>
+    <button class="tab active" onclick="switchTab('members', this)">Участники</button>
+    <button class="tab" onclick="switchTab('settings', this)">Настройки чата</button>
+    <button id="devTabBtn" class="tab hidden" onclick="switchTab('dev', this)">🛠 Global Dev</button>
   </div>
 
   <div id="chatSelectorBlock">
@@ -103,28 +138,39 @@
     tg.ready();
     tg.expand();
 
-    // Вставьте сюда URL вашего эндпоинта из Telegram Serverless
-    const API_URL = 'https://YOUR_TGCLOUD_ENDPOINT_URL/admin';
-
     let state = { isDev: false, chats: [], currentChatId: null, members: [] };
 
-    async function api(action, extra = {}) {
-      const res = await fetch(API_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initData: tg.initData, action, ...extra })
+    function api(action, extra = {}) {
+      return new Promise((resolve) => {
+        if (!tg.Serverless || typeof tg.Serverless.call !== 'function') {
+          resolve({ error: 'Telegram Serverless SDK недоступен. Откройте Mini App внутри Telegram.' });
+          return;
+        }
+        tg.Serverless.call('admin', { action, ...extra }, (err, result) => {
+          if (err) {
+            resolve({ error: err.message || 'Ошибка вызова эндпоинта' });
+          } else {
+            resolve(result || {});
+          }
+        });
       });
-      return res.json();
+    }
+
+    function escapeHtml(str = '') {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
     }
 
     async function init() {
       const data = await api('init');
       if (data.error) {
-        document.body.innerHTML = `<p>Ошибка доступа: ${data.error}</p>`;
+        document.body.innerHTML = `<p style="padding:16px;">Ошибка: ${escapeHtml(data.error)}</p>`;
         return;
       }
 
-      state.isDev = data.isDev;
+      state.isDev = Boolean(data.isDev);
       state.chats = data.chats || [];
 
       if (state.isDev) {
@@ -133,15 +179,15 @@
 
       const select = document.getElementById('chatSelect');
       if (state.chats.length === 0) {
-        document.getElementById('membersList').innerHTML = 'Нет доступных чатов, где вы админ.';
+        document.getElementById('membersList').innerHTML = 'Нет доступных чатов, где вы являетесь администратором.';
         return;
       }
 
       select.innerHTML = state.chats
-        .map(c => `<option value="${c.chat_id}">${c.chat_title || c.chat_id}</option>`)
+        .map(c => `<option value="${c.chatId}">${escapeHtml(c.chatTitle || String(c.chatId))}</option>`)
         .join('');
 
-      state.currentChatId = state.chats[0].chat_id;
+      state.currentChatId = Number(state.chats[0].chatId);
       fillSettingsForm();
       await loadMembers();
     }
@@ -153,11 +199,11 @@
     }
 
     function fillSettingsForm() {
-      const chat = state.chats.find(c => c.chat_id === state.currentChatId);
+      const chat = state.chats.find(c => Number(c.chatId) === state.currentChatId);
       if (!chat) return;
-      document.getElementById('setLogChatId').value = chat.log_chat_id || '';
+      document.getElementById('setLogChatId').value = chat.logChatId || '';
       document.getElementById('setLang').value = chat.lang || 'ru';
-      document.getElementById('setIsActive').checked = Boolean(chat.is_active);
+      document.getElementById('setIsActive').checked = Boolean(chat.isActive);
     }
 
     async function loadMembers() {
@@ -173,23 +219,23 @@
       const container = document.getElementById('membersList');
 
       if (!list.length) {
-        container.innerHTML = '<p>Участников по фильтру нет.</p>';
+        container.innerHTML = '<p>Участников по выбранному фильтру нет.</p>';
         return;
       }
 
       container.innerHTML = list.map(m => `
         <div class="card">
           <div>
-            <b>${m.full_name || 'Без имени'}</b> ${m.username ? `(@${m.username})` : ''}
+            <b>${escapeHtml(m.fullName || 'Без имени')}</b> ${m.username ? `(@${escapeHtml(m.username)})` : ''}
             <span class="badge ${m.step}">${m.step}</span>
-            ${m.spam_reports > 0 ? `<span class="badge SPAM">⚠️ Спам-репорты: ${m.spam_reports}</span>` : ''}
+            ${m.spamReports > 0 ? `<span class="badge SPAM">⚠️ Спам-репорты: ${m.spamReports}</span>` : ''}
           </div>
-          <div style="font-size:12px; opacity:0.7;">ID: ${m.user_id}</div>
-          ${m.intro_text ? `<div class="intro-box">«${m.intro_text}»</div>` : ''}
+          <div style="font-size:12px; opacity:0.7;">ID: ${m.userId}</div>
+          ${m.introText ? `<div class="intro-box">«${escapeHtml(m.introText)}»</div>` : ''}
           <div class="actions">
-            ${m.step !== 'VERIFIED' ? `<button class="btn" onclick="manage(${m.user_id}, 'approve')">✅ Пропустить</button>` : ''}
-            <button class="btn secondary" onclick="manage(${m.user_id}, 'reset')">🔄 Сбросить</button>
-            <button class="btn danger" onclick="manage(${m.user_id}, 'reportSpam')">🚫 Спам + Бан</button>
+            ${m.step !== 'VERIFIED' ? `<button class="btn" onclick="manage(${m.userId}, 'approve')">✅ Пропустить</button>` : ''}
+            <button class="btn secondary" onclick="manage(${m.userId}, 'reset')">🔄 Сбросить</button>
+            <button class="btn danger" onclick="manage(${m.userId}, 'reportSpam')">🚫 Спам + Бан</button>
           </div>
         </div>
       `).join('');
@@ -200,16 +246,20 @@
       if (operation === 'reportSpam') {
         reason = prompt('Причина / текст спама для общей базы:') || 'Реклама при входе';
       }
-      await api('manageMember', {
+      const res = await api('manageMember', {
         chatId: state.currentChatId,
         targetUserId,
         payload: { operation, reason }
       });
+      if (res.error) {
+        tg.showAlert(res.error);
+        return;
+      }
       await loadMembers();
     }
 
     async function saveSettings() {
-      await api('updateSettings', {
+      const res = await api('updateSettings', {
         chatId: state.currentChatId,
         payload: {
           logChatId: document.getElementById('setLogChatId').value.trim(),
@@ -217,6 +267,10 @@
           isActive: document.getElementById('setIsActive').checked
         }
       });
+      if (res.error) {
+        tg.showAlert(res.error);
+        return;
+      }
       tg.showAlert('Настройки чата сохранены!');
       await init();
     }
@@ -227,14 +281,14 @@
       const data = await api('devGetSpamLogs');
       const logs = data.logs || [];
       if (!logs.length) {
-        container.innerHTML = '<p>Жалоб в базе нет.</p>';
+        container.innerHTML = '<p>Жалоб в глобальной базе нет.</p>';
         return;
       }
       container.innerHTML = logs.map(l => `
         <div class="card">
-          <div><b>Юзер:</b> ${l.full_name || l.user_id} (<code>${l.user_id}</code>)</div>
-          <div style="font-size:12px;"><b>Чат:</b> ${l.source_chat_title} | <b>Всего репортов:</b> ${l.spam_reports}</div>
-          <div class="intro-box">«${l.bad_message}»</div>
+          <div><b>Юзер:</b> ${escapeHtml(l.fullName || String(l.userId))} (<code>${l.userId}</code>)</div>
+          <div style="font-size:12px;"><b>Чат:</b> ${escapeHtml(l.sourceChatTitle || String(l.sourceChatId))} | <b>Всего репортов:</b> ${l.spamReports || 0}</div>
+          <div class="intro-box">«${escapeHtml(l.badMessage || '')}»</div>
           <div class="actions">
             <button class="btn secondary" onclick="deleteSpamLog(${l.id})">🗑 Удалить ошибочный репорт</button>
           </div>
@@ -243,13 +297,17 @@
     }
 
     async function deleteSpamLog(logId) {
-      await api('devDeleteSpamLog', { payload: { logId } });
+      const res = await api('devDeleteSpamLog', { payload: { logId } });
+      if (res.error) {
+        tg.showAlert(res.error);
+        return;
+      }
       await loadDevLogs();
     }
 
-    function switchTab(name) {
+    function switchTab(name, btnEl) {
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-      event.target.classList.add('active');
+      btnEl.classList.add('active');
 
       ['members', 'settings', 'dev'].forEach(id => {
         document.getElementById(`tab-${id}`).classList.add('hidden');
