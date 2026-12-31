@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gatekeeper Admin</title>
+  <script src="https://telegram.org"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--tg-theme-bg-color, #ffffff);
+      color: var(--tg-theme-text-color, #111111);
+      margin: 0; padding: 14px;
+    }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab {
+      flex: 1; padding: 10px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;
+      background: var(--tg-theme-secondary-bg-color, #f0f0f0);
+      color: var(--tg-theme-text-color, #111);
+    }
+    .tab.active {
+      background: var(--tg-theme-button-color, #2481cc);
+      color: var(--tg-theme-button-text-color, #fff);
+    }
+    select, input {
+      width: 100%; box-sizing: border-box; padding: 10px; margin-bottom: 10px;
+      border-radius: 8px; border: 1px solid #ccc; font-size: 14px;
+      background: var(--tg-theme-secondary-bg-color, #f9f9f9);
+      color: var(--tg-theme-text-color, #111);
+    }
+    .card {
+      background: var(--tg-theme-secondary-bg-color, #f4f4f5);
+      padding: 12px; border-radius: 10px; margin-bottom: 10px;
+    }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; font-weight: 600;
+    }
+    .badge.CAPTCHA { background: #fef08a; color: #854d0e; }
+    .badge.INTRO { background: #bae6fd; color: #075985; }
+    .badge.VERIFIED { background: #bbf7d0; color: #166534; }
+    .badge.SPAM { background: #fecaca; color: #991b1b; }
+    .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+    button.btn {
+      padding: 6px 10px; border: none; border-radius: 6px; font-size: 13px; cursor: pointer;
+      background: var(--tg-theme-button-color, #2481cc);
+      color: var(--tg-theme-button-text-color, #fff);
+    }
+    button.btn.danger { background: #dc2626; }
+    button.btn.secondary { background: #6b7280; }
+    .hidden { display: none; }
+    .intro-box { font-style: italic; margin-top: 6px; font-size: 13px; opacity: 0.9; }
+  </style>
+</head>
+<body>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('members')">Участники</button>
+    <button class="tab" onclick="switchTab('settings')">Настройки чата</button>
+    <button id="devTabBtn" class="tab hidden" onclick="switchTab('dev')">🛠 Global Dev</button>
+  </div>
+
+  <div id="chatSelectorBlock">
+    <select id="chatSelect" onchange="onChatChange()"></select>
+  </div>
+
+  <!-- ВКЛАДКА 1: УЧАСТНИКИ -->
+  <div id="tab-members">
+    <select id="statusFilter" onchange="renderMembers()">
+      <option value="ALL">Все статусы</option>
+      <option value="INTRO">Ожидают визитку (INTRO)</option>
+      <option value="CAPTCHA">На капче (CAPTCHA)</option>
+      <option value="VERIFIED">Проверены (VERIFIED)</option>
+    </select>
+    <div id="membersList">Загрузка...</div>
+  </div>
+
+  <!-- ВКЛАДКА 2: НАСТРОЙКИ ЧАТА -->
+  <div id="tab-settings" class="hidden">
+    <div class="card">
+      <label>ID чата для логов (пусто = выкл):</label>
+      <input type="text" id="setLogChatId" placeholder="-1001234567890" />
+
+      <label>Язык бота в чате:</label>
+      <select id="setLang">
+        <option value="ru">Русский (RU)</option>
+        <option value="en">English (EN)</option>
+      </select>
+
+      <label><input type="checkbox" id="setIsActive" style="width:auto;" /> Бот активен в этом чате</label>
+      <br /><br />
+      <button class="btn" onclick="saveSettings()">Сохранить настройки</button>
+    </div>
+  </div>
+
+  <!-- ВКЛАДКА 3: ГЛОБАЛЬНАЯ ПАНЕЛЬ РАЗРАБОТЧИКА -->
+  <div id="tab-dev" class="hidden">
+    <h3>Глобальные жалобы на спам</h3>
+    <div id="devSpamList">Загрузка...</div>
+  </div>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.ready();
+    tg.expand();
+
+    // Вставьте сюда URL вашего эндпоинта из Telegram Serverless
+    const API_URL = 'https://YOUR_TGCLOUD_ENDPOINT_URL/admin';
+
+    let state = { isDev: false, chats: [], currentChatId: null, members: [] };
+
+    async function api(action, extra = {}) {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initData: tg.initData, action, ...extra })
+      });
+      return res.json();
+    }
+
+    async function init() {
+      const data = await api('init');
+      if (data.error) {
+        document.body.innerHTML = `<p>Ошибка доступа: ${data.error}</p>`;
+        return;
+      }
+
+      state.isDev = data.isDev;
+      state.chats = data.chats || [];
+
+      if (state.isDev) {
+        document.getElementById('devTabBtn').classList.remove('hidden');
+      }
+
+      const select = document.getElementById('chatSelect');
+      if (state.chats.length === 0) {
+        document.getElementById('membersList').innerHTML = 'Нет доступных чатов, где вы админ.';
+        return;
+      }
+
+      select.innerHTML = state.chats
+        .map(c => `<option value="${c.chat_id}">${c.chat_title || c.chat_id}</option>`)
+        .join('');
+
+      state.currentChatId = state.chats[0].chat_id;
+      fillSettingsForm();
+      await loadMembers();
+    }
+
+    function onChatChange() {
+      state.currentChatId = Number(document.getElementById('chatSelect').value);
+      fillSettingsForm();
+      loadMembers();
+    }
+
+    function fillSettingsForm() {
+      const chat = state.chats.find(c => c.chat_id === state.currentChatId);
+      if (!chat) return;
+      document.getElementById('setLogChatId').value = chat.log_chat_id || '';
+      document.getElementById('setLang').value = chat.lang || 'ru';
+      document.getElementById('setIsActive').checked = Boolean(chat.is_active);
+    }
+
+    async function loadMembers() {
+      document.getElementById('membersList').innerHTML = 'Загрузка...';
+      const data = await api('getMembers', { chatId: state.currentChatId });
+      state.members = data.members || [];
+      renderMembers();
+    }
+
+    function renderMembers() {
+      const filter = document.getElementById('statusFilter').value;
+      const list = state.members.filter(m => filter === 'ALL' || m.step === filter);
+      const container = document.getElementById('membersList');
+
+      if (!list.length) {
+        container.innerHTML = '<p>Участников по фильтру нет.</p>';
+        return;
+      }
+
+      container.innerHTML = list.map(m => `
+        <div class="card">
+          <div>
+            <b>${m.full_name || 'Без имени'}</b> ${m.username ? `(@${m.username})` : ''}
+            <span class="badge ${m.step}">${m.step}</span>
+            ${m.spam_reports > 0 ? `<span class="badge SPAM">⚠️ Спам-репорты: ${m.spam_reports}</span>` : ''}
+          </div>
+          <div style="font-size:12px; opacity:0.7;">ID: ${m.user_id}</div>
+          ${m.intro_text ? `<div class="intro-box">«${m.intro_text}»</div>` : ''}
+          <div class="actions">
+            ${m.step !== 'VERIFIED' ? `<button class="btn" onclick="manage(${m.user_id}, 'approve')">✅ Пропустить</button>` : ''}
+            <button class="btn secondary" onclick="manage(${m.user_id}, 'reset')">🔄 Сбросить</button>
+            <button class="btn danger" onclick="manage(${m.user_id}, 'reportSpam')">🚫 Спам + Бан</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function manage(targetUserId, operation) {
+      let reason = '';
+      if (operation === 'reportSpam') {
+        reason = prompt('Причина / текст спама для общей базы:') || 'Реклама при входе';
+      }
+      await api('manageMember', {
+        chatId: state.currentChatId,
+        targetUserId,
+        payload: { operation, reason }
+      });
+      await loadMembers();
+    }
+
+    async function saveSettings() {
+      await api('updateSettings', {
+        chatId: state.currentChatId,
+        payload: {
+          logChatId: document.getElementById('setLogChatId').value.trim(),
+          lang: document.getElementById('setLang').value,
+          isActive: document.getElementById('setIsActive').checked
+        }
+      });
+      tg.showAlert('Настройки чата сохранены!');
+      await init();
+    }
+
+    async function loadDevLogs() {
+      const container = document.getElementById('devSpamList');
+      container.innerHTML = 'Загрузка...';
+      const data = await api('devGetSpamLogs');
+      const logs = data.logs || [];
+      if (!logs.length) {
+        container.innerHTML = '<p>Жалоб в базе нет.</p>';
+        return;
+      }
+      container.innerHTML = logs.map(l => `
+        <div class="card">
+          <div><b>Юзер:</b> ${l.full_name || l.user_id} (<code>${l.user_id}</code>)</div>
+          <div style="font-size:12px;"><b>Чат:</b> ${l.source_chat_title} | <b>Всего репортов:</b> ${l.spam_reports}</div>
+          <div class="intro-box">«${l.bad_message}»</div>
+          <div class="actions">
+            <button class="btn secondary" onclick="deleteSpamLog(${l.id})">🗑 Удалить ошибочный репорт</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function deleteSpamLog(logId) {
+      await api('devDeleteSpamLog', { payload: { logId } });
+      await loadDevLogs();
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      event.target.classList.add('active');
+
+      ['members', 'settings', 'dev'].forEach(id => {
+        document.getElementById(`tab-${id}`).classList.add('hidden');
+      });
+      document.getElementById(`tab-${name}`).classList.remove('hidden');
+      document.getElementById('chatSelectorBlock').classList.toggle('hidden', name === 'dev');
+
+      if (name === 'dev') loadDevLogs();
+    }
+
+    init();
+  </script>
+</body>
+</html>
